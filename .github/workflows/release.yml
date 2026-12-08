@@ -12,6 +12,7 @@ on:
 
 jobs:
   release:
+    environment: Publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
