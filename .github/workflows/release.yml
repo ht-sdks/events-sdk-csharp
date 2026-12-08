@@ -3,22 +3,39 @@ name: Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build the package and verify NuGet OIDC without publishing
+        type: boolean
+        default: true
 
 jobs:
   release:
+    environment: Publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - name: Require dry-run for manual dispatch
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry-run
+        run: |
+          echo "::error::Enable dry-run for manual dispatch. Publish a GitHub Release to push to NuGet."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify release tag matches package version
+        if: github.event_name == 'release'
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           VERSION=$(grep '<Version>' events-sdk-csharp/events-sdk-csharp.csproj | sed "s@.*<Version>\(.*\)</Version>.*@\1@")
-          if [ "$TAG" != "$VERSION" ]; then {
+          if [ "$TAG" != "$VERSION" ]; then
             echo "Tag $TAG does not match the package version ($VERSION)"
             exit 1
-          } fi
+          fi
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -27,6 +44,15 @@ jobs:
       - run: dotnet pack
         working-directory: events-sdk-csharp
 
+      - name: Exchange OIDC token for a NuGet API key
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish
-        run: dotnet nuget push nupkg/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        if: github.event_name == 'release'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push nupkg/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         working-directory: events-sdk-csharp
